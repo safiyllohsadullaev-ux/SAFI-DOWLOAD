@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 from database import db
@@ -29,14 +30,16 @@ def _profile_text(lang: str, user: dict, counts: dict[str, int]) -> str:
 
 @router.message(Command("profile"))
 @router.message(F.text.func(lambda text: bool(text) and "My Profile" in text and text.startswith("👤")))
-async def cmd_profile(message: Message, lang: str, db_user: dict) -> None:
+async def cmd_profile(message: Message, lang: str, db_user: dict, state: FSMContext) -> None:
+    await state.clear()
     counts = await db.user_download_counts(db_user["telegram_id"])
     await message.answer(_profile_text(lang, db_user, counts))
 
 
 @router.message(Command("stats"))
 @router.message(F.text.func(lambda text: bool(text) and "Statistics" in text and text.startswith("📊")))
-async def cmd_stats(message: Message, lang: str, db_user: dict) -> None:
+async def cmd_stats(message: Message, lang: str, db_user: dict, state: FSMContext) -> None:
+    await state.clear()
     counts = await db.user_download_counts(db_user["telegram_id"])
     text = (
         f"{t(lang, 'stats.title')}\n\n"

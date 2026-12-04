@@ -42,3 +42,7 @@ class LogsPage(CallbackData, prefix="lg"):
 
 class BlockedPage(CallbackData, prefix="bp"):
     page: int
+
+
+class DownloadModeCB(CallbackData, prefix="dlm"):
+    mode: str

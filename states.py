@@ -23,3 +23,8 @@ class UnblockStates(StatesGroup):
 class SettingsStates(StatesGroup):
     waiting_welcome = State()
     waiting_error = State()
+
+
+class DownloadStates(StatesGroup):
+    video = State()
+    music = State()

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from config import (
     ALLOWED_MEDIA_EXT,
+    AUDIO_EXT,
     BASE_DIR,
     CONCURRENT_DOWNLOADS,
     COOKIES_FILE,
@@ -78,6 +79,7 @@ class MediaFile:
 class DownloadResult:
     media_type: str
     files: list[MediaFile] = field(default_factory=list)
+    title: str = ""
 
 
 def _classify_error(message: str) -> str:
@@ -240,7 +242,15 @@ def _detect_media_type(link: MediaLink, files: list[MediaFile]) -> str:
     return "video" if files and files[0].kind == "video" else "photo"
 
 
-def _collect_files(out_dir: Path) -> list[MediaFile]:
+def _info_title(info: dict | None) -> str:
+    for entry in _iter_entries(info or {}):
+        title = str(entry.get("title") or "").strip()
+        if title and title.lower() != "na":
+            return title[:120]
+    return ""
+
+
+def _collect_files(out_dir: Path, *, audio_only: bool = False) -> list[MediaFile]:
     collected: list[MediaFile] = []
     paths = sorted(
         [p for p in out_dir.iterdir() if p.is_file()],
@@ -251,28 +261,95 @@ def _collect_files(out_dir: Path) -> list[MediaFile]:
         if ext not in ALLOWED_MEDIA_EXT:
             path.unlink(missing_ok=True)
             continue
-        kind = "photo" if ext in IMAGE_EXT else "video"
-        if ext not in IMAGE_EXT and ext not in VIDEO_EXT:
+        if ext in IMAGE_EXT:
+            kind = "photo"
+        elif ext in AUDIO_EXT:
+            kind = "audio"
+        elif ext in VIDEO_EXT:
+            kind = "video"
+        else:
             path.unlink(missing_ok=True)
             continue
         collected.append(MediaFile(path=path, kind=kind))
         if len(collected) >= MAX_CAROUSEL_ITEMS:
             break
+    if audio_only:
+        audio = [item for item in collected if item.kind == "audio"]
+        return audio[:1] or collected[:1]
     return collected
 
 
-async def download_media(link: MediaLink) -> DownloadResult:
+def _extract_audio(url: str, out_dir: Path) -> dict:
+    import yt_dlp
+
+    ffmpeg = _ffmpeg_path()
+    opts: dict = {
+        "outtmpl": str(out_dir / "%(id)s.%(ext)s"),
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "noplaylist": True,
+        "playlistend": 1,
+        "restrictfilenames": True,
+        "windowsfilenames": True,
+        "overwrites": True,
+        "socket_timeout": 60,
+        "retries": 3,
+        "fragment_retries": 3,
+        "max_filesize": telegram_send_limit_bytes(),
+        "format": "bestaudio/best",
+        "extractor_args": {
+            "youtube": {"player_client": ["android", "ios", "web"]},
+        },
+        "http_headers": {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/122.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    }
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg
+        opts["postprocessors"] = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "m4a",
+                "preferredquality": "192",
+            }
+        ]
+    if COOKIES_FILE:
+        cookie_path = Path(COOKIES_FILE)
+        if cookie_path.exists():
+            opts["cookiefile"] = str(cookie_path)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(url, download=True)
+
+
+async def download_song(query: str) -> DownloadResult:
+    clean = " ".join(query.split())
+    link = MediaLink(url=f"ytsearch1:{clean}", platform="youtube", kind="audio", shortcode="search")
+    return await download_media(link, audio_only=True)
+
+
+async def download_media(link: MediaLink, *, audio_only: bool = False) -> DownloadResult:
     safe_name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (link.shortcode or link.platform))[:40]
     workdir = DOWNLOADS_DIR / f"{link.platform}_{safe_name}_{uuid.uuid4().hex[:8]}"
     workdir.mkdir(parents=True, exist_ok=True)
     try:
         async with _semaphore:
             try:
-                info = await asyncio.to_thread(_extract_and_download, link.url, workdir, link.platform)
+                if audio_only:
+                    info = await asyncio.to_thread(_extract_audio, link.url, workdir)
+                else:
+                    info = await asyncio.to_thread(_extract_and_download, link.url, workdir, link.platform)
             except Exception as exc:
                 message = str(exc)
                 logger.warning("yt-dlp failed for %s: %s", link.url, message)
                 code = _classify_error(message)
+                if audio_only and link.kind == "audio" and code == "media_unavailable":
+                    code = "song_not_found"
                 extra = {}
                 if code == "file_too_big":
                     limit_mb = max(1, telegram_send_limit_bytes() // (1024 * 1024))
@@ -283,9 +360,9 @@ async def download_media(link: MediaLink) -> DownloadResult:
         if not entries:
             raise DownloadError("no_media")
 
-        files = _collect_files(workdir)
+        files = _collect_files(workdir, audio_only=audio_only)
         if not files:
-            raise DownloadError("no_media")
+            raise DownloadError("song_not_found" if link.kind == "audio" else "no_media")
 
         limit_bytes = telegram_send_limit_bytes()
         oversized = [f for f in files if f.path.stat().st_size > limit_bytes]
@@ -296,8 +373,8 @@ async def download_media(link: MediaLink) -> DownloadResult:
                 extra={"size": format_size(size), "limit": str(limit_bytes // (1024 * 1024))},
             )
 
-        media_type = _detect_media_type(link, files)
-        return DownloadResult(media_type=media_type, files=files)
+        media_type = "audio" if audio_only else _detect_media_type(link, files)
+        return DownloadResult(media_type=media_type, files=files, title=_info_title(info))
     except DownloadError:
         shutil.rmtree(workdir, ignore_errors=True)
         raise

@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, Message
 from config import is_admin
 from database import db
 from i18n import t
-from keyboards import main_menu
+from keyboards import language_keyboard, main_menu
 
 router = Router(name="start")
 
@@ -21,10 +21,7 @@ async def welcome_text(lang: str) -> str:
 @router.message(CommandStart())
 async def cmd_start(message: Message, lang: str, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(
-        await welcome_text(lang),
-        reply_markup=main_menu(lang, message.from_user.id if message.from_user else None),
-    )
+    await message.answer(t(lang, "lang.choose"), reply_markup=language_keyboard(lang))
 
 
 @router.message(Command("cancel"))
@@ -38,7 +35,8 @@ async def cmd_cancel(message: Message, lang: str, state: FSMContext) -> None:
 
 @router.message(Command("help"))
 @router.message(F.text.func(lambda text: bool(text) and "Help" in text and text.startswith("ℹ️")))
-async def cmd_help(message: Message, lang: str) -> None:
+async def cmd_help(message: Message, lang: str, state: FSMContext) -> None:
+    await state.clear()
     await message.answer(t(lang, "help.text"))
 
 

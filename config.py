@@ -57,9 +57,16 @@ ALLOWED_MEDIA_EXT = {
     ".png",
     ".webp",
     ".gif",
+    ".m4a",
+    ".mp3",
+    ".aac",
+    ".ogg",
+    ".opus",
+    ".wav",
 }
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+AUDIO_EXT = {".m4a", ".mp3", ".aac", ".ogg", ".opus", ".wav"}
 
 
 def is_admin(telegram_id: int | None) -> bool:

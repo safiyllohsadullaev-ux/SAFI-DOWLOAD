@@ -15,6 +15,7 @@ from callbacks import (
     BlockedPage,
     BlockUserCB,
     BroadcastCB,
+    DownloadModeCB,
     LangCB,
     LogsPage,
     SettingsCB,
@@ -40,6 +41,18 @@ def main_menu(lang: str, user_id: int | None = None) -> ReplyKeyboardMarkup:
     if user_id and is_admin(user_id):
         builder.row(KeyboardButton(text=t(lang, "menu.admin")))
     return builder.as_markup(resize_keyboard=True)
+
+
+def download_menu(lang: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text=t(lang, "download.video_btn"), callback_data=DownloadModeCB(mode="video").pack()),
+        InlineKeyboardButton(text=t(lang, "download.music_btn"), callback_data=DownloadModeCB(mode="music").pack()),
+    )
+    builder.row(
+        InlineKeyboardButton(text=t(lang, "download.back"), callback_data=DownloadModeCB(mode="back").pack()),
+    )
+    return builder.as_markup()
 
 
 def language_keyboard(lang: str) -> InlineKeyboardMarkup:
