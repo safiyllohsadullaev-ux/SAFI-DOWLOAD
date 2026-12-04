@@ -1,4 +1,4 @@
-from utils.cyrillic import to_cyrillic
+from utils.cyrillic import to_cyrillic, to_lyrics_cyrillic
 from utils.lyrics import _caption_text, pick_written_lyrics
 
 
@@ -14,6 +14,12 @@ def test_existing_cyrillic_stays():
 
 def test_accented_latin_becomes_cyrillic():
     assert to_cyrillic("Ré") == "Ре"
+
+
+def test_song_lyrics_are_cyrillic_not_latin():
+    text = to_lyrics_cyrillic("Chama meu vulgo enquanto eu te boto")
+    assert text == "Чама меу вулго енкуанто еу те бото"
+    assert not any("a" <= char.lower() <= "z" for char in text)
 
 
 def test_song_name_picks_matching_lyrics():

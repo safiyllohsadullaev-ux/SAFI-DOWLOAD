@@ -147,6 +147,96 @@ def _convert(text: str) -> str:
     return "".join(out)
 
 
+_LYRIC_DIGRAPHS = (
+    ("shch", "щ"),
+    ("yo", "ё"),
+    ("yu", "ю"),
+    ("ya", "я"),
+    ("kh", "х"),
+    ("zh", "ж"),
+    ("ch", "ч"),
+    ("sh", "ш"),
+    ("ph", "ф"),
+    ("ts", "ц"),
+)
+_LYRIC_LATIN = {
+    "a": "а",
+    "b": "б",
+    "c": "к",
+    "d": "д",
+    "e": "е",
+    "f": "ф",
+    "g": "г",
+    "h": "х",
+    "i": "и",
+    "j": "дж",
+    "k": "к",
+    "l": "л",
+    "m": "м",
+    "n": "н",
+    "o": "о",
+    "p": "п",
+    "q": "к",
+    "r": "р",
+    "s": "с",
+    "t": "т",
+    "u": "у",
+    "v": "в",
+    "w": "в",
+    "x": "кс",
+    "y": "й",
+    "z": "з",
+}
+
+
+def _convert_lyrics(text: str) -> str:
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if _is_cyrillic(char):
+            out.append(char)
+            index += 1
+            continue
+        if char in _ARABIC:
+            out.append(_ARABIC[char])
+            index += 1
+            continue
+        chunk = text[index:].lower()
+        matched = False
+        for latin, cyrillic in _LYRIC_DIGRAPHS:
+            if chunk.startswith(latin):
+                out.append(_match_case(text[index : index + len(latin)], cyrillic))
+                index += len(latin)
+                matched = True
+                break
+        if matched:
+            continue
+        lower = char.lower()
+        if lower == "c" and chunk[1:2] in {"e", "i", "y"}:
+            out.append(_match_case(char, "с"))
+        elif lower in _LYRIC_LATIN:
+            out.append(_match_case(char, _LYRIC_LATIN[lower]))
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def to_lyrics_cyrillic(text: str) -> str:
+    stripped = text.strip()
+    letters = [char for char in stripped if char.isalpha() or char in _ARABIC]
+    if letters:
+        cyrillic = sum(1 for char in letters if _is_cyrillic(char))
+        if cyrillic / len(letters) >= 0.6:
+            return stripped
+        arabic = sum(1 for char in letters if char in _ARABIC)
+        if arabic / len(letters) >= 0.3:
+            return to_cyrillic(stripped)
+    converted = _convert_lyrics(stripped.translate(_FOLD)).strip()
+    return converted
+
+
 def to_cyrillic(text: str) -> str:
     letters = [char for char in text if char.isalpha() or char in _ARABIC]
     if letters:

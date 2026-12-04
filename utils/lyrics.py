@@ -12,6 +12,7 @@ from pathlib import Path
 
 from config import DOWNLOADS_DIR
 from downloader import DownloadError
+from utils.cyrillic import to_lyrics_cyrillic
 from utils.validators import MediaLink, parse_media_url
 
 logger = logging.getLogger(__name__)
@@ -191,18 +192,18 @@ async def _written_or_captions(url: str) -> tuple[str, str]:
 async def lyrics_from_link(link: MediaLink) -> str:
     written, _title = await _written_or_captions(link.url)
     if len(written) >= 12:
-        return written.strip()
+        return to_lyrics_cyrillic(written)
     raise DownloadError("no_lyrics")
 
 
 async def lyrics_from_query(query: str) -> str:
     written = await asyncio.to_thread(fetch_written_lyrics, query)
     if len(written) >= 12:
-        return written.strip()
+        return to_lyrics_cyrillic(written)
     clean = " ".join(query.replace("(", " ").replace(")", " ").replace("[", " ").replace("]", " ").split())
     written, _title = await _written_or_captions(f"ytsearch1:{clean}")
     if len(written) >= 12:
-        return written.strip()
+        return to_lyrics_cyrillic(written)
     raise DownloadError("no_lyrics")
 
 
@@ -210,7 +211,7 @@ async def lyrics_from_file(path: Path, hint: str = "") -> str:
     del path
     written = await asyncio.to_thread(fetch_written_lyrics, hint) if hint.strip() else ""
     if len(written) >= 12:
-        return written.strip()
+        return to_lyrics_cyrillic(written)
     raise DownloadError("no_lyrics")
 
 
