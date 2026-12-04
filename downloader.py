@@ -328,7 +328,7 @@ def _extract_audio(url: str, out_dir: Path) -> dict:
 
 
 async def download_song(query: str) -> DownloadResult:
-    clean = " ".join(query.split())
+    clean = " ".join(query.replace("(", " ").replace(")", " ").replace("[", " ").replace("]", " ").split())
     link = MediaLink(url=f"ytsearch1:{clean}", platform="youtube", kind="audio", shortcode="search")
     return await download_media(link, audio_only=True)
 

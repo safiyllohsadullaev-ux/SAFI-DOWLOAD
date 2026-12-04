@@ -1,5 +1,5 @@
 from utils.cyrillic import to_cyrillic
-from utils.lyrics import _caption_text
+from utils.lyrics import _caption_text, pick_written_lyrics
 
 
 def test_tajik_latin_becomes_cyrillic():
@@ -10,6 +10,21 @@ def test_tajik_latin_becomes_cyrillic():
 
 def test_existing_cyrillic_stays():
     assert to_cyrillic("Салом, дӯстон") == "Салом, дӯстон"
+
+
+def test_accented_latin_becomes_cyrillic():
+    assert to_cyrillic("Ré") == "Ре"
+
+
+def test_song_name_picks_matching_lyrics():
+    lyrics = "linha um\nlinha dois\n" * 5
+    items = [
+        {"artistName": "DJ Ryder", "trackName": "Ponta do Pé (Vem de Ré)", "plainLyrics": lyrics},
+        {"artistName": "Other", "trackName": "Casa", "plainLyrics": "outra " * 20},
+    ]
+    assert pick_written_lyrics(items, "Vem de Ré") == lyrics.strip()
+    assert pick_written_lyrics(items, "Vem de Ré(Slowed)") == lyrics.strip()
+    assert pick_written_lyrics(items, "номӣ дигар") == ""
 
 
 def test_caption_lines_drop_times():
