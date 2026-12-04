@@ -1,4 +1,4 @@
-from utils.photos import pick_photo, search_phrases
+from utils.photos import exploded_rank, is_exploded_view, pick_photo, search_phrases
 
 
 def test_tajik_words_search_real_subjects():
@@ -7,6 +7,21 @@ def test_tajik_words_search_real_subjects():
     assert search_phrases("хона")[0] == "house"
     assert search_phrases("пистолет")[0] == "pistol"
     assert search_phrases("Ferrari") == ["ferrari"]
+
+
+def test_only_separated_parts_count_as_a_match():
+    assert is_exploded_view("File:Exploded F1 car, Mercedes World.jpg", "car")
+    assert is_exploded_view("File:Woods Electric Automobile Electric Motor exploded view.png", "car")
+    assert is_exploded_view("File:AR-15 parts laid out in exploded view on a mat.jpg", "rifle")
+    assert not is_exploded_view("File:Car&Passenger Exploded.PNG", "car")
+    assert not is_exploded_view("File:Jordanian Embassy after an exploded car bomb.JPEG", "car")
+    assert not is_exploded_view("File:Lion in the grass.jpg", "person")
+
+
+def test_whole_object_comes_before_one_part():
+    whole = exploded_rank("File:Exploded F1 car, Mercedes World.jpg", "car")
+    part = exploded_rank("File:Woods Electric Automobile Electric Motor exploded view.png", "car")
+    assert whole < part
 
 
 def test_pick_photo_keeps_real_jpeg_only():

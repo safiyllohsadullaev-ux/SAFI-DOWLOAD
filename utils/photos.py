@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.parse
 import urllib.request
 
@@ -54,6 +55,21 @@ _WORDS = {
     "дарахт": "tree",
 }
 _SKIP_EXT = (".svg", ".gif", ".pdf", ".tif", ".tiff")
+_BAD_TITLE = ("bomb", "accident", "demolished", "wreckage", "funeral", "obituary")
+_SUBJECT_WORDS = {
+    "car": ("car", "automobile", "vehicle"),
+    "person": ("person", "human", "anatomy", "body", "skeleton"),
+    "bird": ("bird", "avian"),
+    "house": ("house", "building", "home"),
+    "airplane": ("airplane", "aircraft", "aeroplane", "plane"),
+    "rocket": ("rocket", "missile"),
+    "rifle": ("rifle", "ar-15", "ar15", "firearm"),
+    "pistol": ("pistol", "handgun", "1911"),
+    "animal": ("animal",),
+    "cat": ("cat",),
+    "dog": ("dog",),
+    "tree": ("tree",),
+}
 
 
 def search_phrases(text: str) -> list[str]:
@@ -79,6 +95,50 @@ def search_phrases(text: str) -> list[str]:
     if original not in phrases:
         phrases.append(original)
     return phrases
+
+
+def _has_word(name: str, word: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", name) is not None
+
+
+def is_exploded_view(title: str, phrase: str) -> bool:
+    name = title.lower().replace("file:", "")
+    if any(mark in name for mark in _BAD_TITLE):
+        return False
+    parts_picture = (
+        "exploded view" in name
+        or "cutaway" in name
+        or "disassembled" in name
+        or "parts laid out" in name
+        or "expl-" in name
+        or name.startswith("exploded ")
+    )
+    if not parts_picture:
+        return False
+    words = _SUBJECT_WORDS.get(phrase, tuple(phrase.split()))
+    return any(_has_word(name, word) for word in words)
+
+
+_PART_WORDS = (
+    "motor",
+    "engine",
+    "brake",
+    "cockpit",
+    "wheel",
+    "battery",
+    "alternator",
+    "gearbox",
+    "suspension",
+    "seat",
+)
+
+
+def exploded_rank(title: str, phrase: str) -> tuple:
+    name = title.lower().replace("file:", "")
+    part = 1 if any(_has_word(name, word) for word in _PART_WORDS) else 0
+    whole = 0 if "exploded view" in name or name.startswith("exploded ") else 1
+    subject = 0 if any(_has_word(name, word) for word in _SUBJECT_WORDS.get(phrase, (phrase,))) else 1
+    return (part, whole, subject, name)
 
 
 def pick_photo(items: list[dict]) -> dict | None:
@@ -108,30 +168,6 @@ def _get_json(url: str) -> dict:
         return json.loads(response.read().decode("utf-8", "ignore"))
 
 
-def _openverse(query: str) -> list[dict]:
-    url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
-        {"q": query, "category": "photograph", "page_size": "8"}
-    )
-    try:
-        payload = _get_json(url)
-    except Exception as exc:
-        logger.info("Photo search failed for %s: %s", query, type(exc).__name__)
-        return []
-    items = []
-    for result in payload.get("results") or []:
-        if not isinstance(result, dict):
-            continue
-        items.append(
-            {
-                "url": result.get("url") or "",
-                "mime": "",
-                "width": result.get("width") or 0,
-                "title": result.get("title") or "",
-            }
-        )
-    return items
-
-
 def _commons(query: str) -> list[dict]:
     url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
         {
@@ -140,7 +176,7 @@ def _commons(query: str) -> list[dict]:
             "generator": "search",
             "gsrsearch": query,
             "gsrnamespace": "6",
-            "gsrlimit": "8",
+            "gsrlimit": "20",
             "prop": "imageinfo",
             "iiprop": "url|mime|size",
             "iiurlwidth": "1280",
@@ -186,14 +222,25 @@ def _load(url: str) -> bytes | None:
     return data
 
 
+_EXTRA_LOOKUPS = {
+    "car": ("exploded view automobile",),
+    "person": ("human anatomy exploded view", "exploded view anatomy"),
+}
+
+
 def real_photo_bytes(query: str) -> bytes | None:
     for phrase in search_phrases(query):
-        for source in (_openverse, _commons):
-            for item in source(phrase):
-                chosen = pick_photo([item])
-                if chosen is None:
+        lookups = (f"{phrase} exploded view", f"exploded view of {phrase}", *_EXTRA_LOOKUPS.get(phrase, ()))
+        found: list[dict] = []
+        for lookup in lookups:
+            for item in _commons(lookup):
+                title = str(item.get("title") or "")
+                if not is_exploded_view(title, phrase) or pick_photo([item]) is None:
                     continue
-                data = _load(str(chosen["url"]))
-                if data:
-                    return data
+                found.append(item)
+        found.sort(key=lambda item: exploded_rank(str(item.get("title") or ""), phrase))
+        for item in found:
+            data = _load(str(item["url"]))
+            if data:
+                return data
     return None
