@@ -11,13 +11,11 @@ import uuid
 from pathlib import Path
 
 from config import DOWNLOADS_DIR
-from downloader import DownloadError, cleanup_result, download_media, download_song
-from utils.cyrillic import _FOLD, to_cyrillic
+from downloader import DownloadError
 from utils.validators import MediaLink, parse_media_url
 
 logger = logging.getLogger(__name__)
 
-_model = None
 _TAG_RE = re.compile(r"<[^>]+>")
 _TIME_RE = re.compile(r"\d{2}:\d{2}:\d{2}[.,]\d{3}\s+-->")
 _LANG_ORDER = ("tg", "ru", "fa", "uz", "en")
@@ -70,6 +68,8 @@ def _pick_caption(folder: Path) -> str:
 
 
 def _norm(text: str) -> str:
+    from utils.cyrillic import _FOLD
+
     text = _NOISE_RE.sub(" ", text.lower().translate(_FOLD))
     text = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE)
     return " ".join(text.split())
@@ -95,6 +95,18 @@ def pick_written_lyrics(items: list, query: str) -> str:
     want = _tokens(query)
     if not want:
         return ""
+    if len(want) < 2:
+        exact: list[str] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            lyrics = _plain_from_item(item)
+            if len(lyrics) < 20:
+                continue
+            if _tokens(item.get("trackName") or "") == want:
+                exact.append(lyrics)
+        unique = list(dict.fromkeys(exact))
+        return unique[0] if len(unique) == 1 else ""
     phrase = " ".join(want)
     best = ""
     best_score: tuple[int, int] | None = None
@@ -138,7 +150,7 @@ def _download_captions(url: str, folder: Path) -> tuple[str, str]:
     opts = {
         "skip_download": True,
         "writesubtitles": True,
-        "writeautomaticsub": True,
+        "writeautomaticsub": False,
         "subtitleslangs": ["all"],
         "subtitlesformat": "vtt/srt/best",
         "outtmpl": str(folder / "%(id)s.%(ext)s"),
@@ -159,32 +171,6 @@ def _download_captions(url: str, folder: Path) -> tuple[str, str]:
     return _pick_caption(folder), str(title or "")
 
 
-def transcribe(path: Path) -> str:
-    global _model
-    from faster_whisper import WhisperModel
-
-    if _model is None:
-        _model = WhisperModel("base", device="cpu", compute_type="int8")
-    segments, _info = _model.transcribe(
-        str(path),
-        vad_filter=False,
-        beam_size=1,
-        condition_on_previous_text=False,
-        no_speech_threshold=0.99,
-        temperature=0.0,
-    )
-    return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
-
-
-async def _text_from_result(result) -> str:
-    if not result.files:
-        raise DownloadError("no_lyrics")
-    heard = await asyncio.to_thread(transcribe, result.files[0].path)
-    if len(heard) < 2:
-        raise DownloadError("no_lyrics")
-    return to_cyrillic(heard)
-
-
 async def _written_or_captions(url: str) -> tuple[str, str]:
     folder = DOWNLOADS_DIR / f"text_{uuid.uuid4().hex[:8]}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -203,43 +189,29 @@ async def _written_or_captions(url: str) -> tuple[str, str]:
 
 
 async def lyrics_from_link(link: MediaLink) -> str:
-    written, title = await _written_or_captions(link.url)
+    written, _title = await _written_or_captions(link.url)
     if len(written) >= 12:
-        return to_cyrillic(written)
-    result = await download_media(link, audio_only=True)
-    try:
-        if len(written) < 12 and result.title and result.title != title:
-            written = await asyncio.to_thread(fetch_written_lyrics, result.title)
-            if len(written) >= 12:
-                return to_cyrillic(written)
-        return await _text_from_result(result)
-    finally:
-        cleanup_result(result)
+        return written.strip()
+    raise DownloadError("no_lyrics")
 
 
 async def lyrics_from_query(query: str) -> str:
     written = await asyncio.to_thread(fetch_written_lyrics, query)
     if len(written) >= 12:
-        return to_cyrillic(written)
+        return written.strip()
     clean = " ".join(query.replace("(", " ").replace(")", " ").replace("[", " ").replace("]", " ").split())
-    written, title = await _written_or_captions(f"ytsearch1:{clean}")
+    written, _title = await _written_or_captions(f"ytsearch1:{clean}")
     if len(written) >= 12:
-        return to_cyrillic(written)
-    result = await download_song(clean or query)
-    try:
-        looked = await asyncio.to_thread(fetch_written_lyrics, result.title or title or clean)
-        if len(looked) >= 12:
-            return to_cyrillic(looked)
-        return await _text_from_result(result)
-    finally:
-        cleanup_result(result)
+        return written.strip()
+    raise DownloadError("no_lyrics")
 
 
-async def lyrics_from_file(path: Path) -> str:
-    heard = await asyncio.to_thread(transcribe, path)
-    if len(heard) < 2:
-        raise DownloadError("no_lyrics")
-    return to_cyrillic(heard)
+async def lyrics_from_file(path: Path, hint: str = "") -> str:
+    del path
+    written = await asyncio.to_thread(fetch_written_lyrics, hint) if hint.strip() else ""
+    if len(written) >= 12:
+        return written.strip()
+    raise DownloadError("no_lyrics")
 
 
 def parsed_link(text: str) -> MediaLink | None:

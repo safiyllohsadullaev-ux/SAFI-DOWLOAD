@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
-import uuid
 from html import escape
 from pathlib import Path
 
@@ -16,7 +14,6 @@ from aiogram.types import CallbackQuery, FSInputFile, Message
 import config
 from callbacks import DownloadModeCB
 from config import (
-    DOWNLOADS_DIR,
     is_admin,
     telegram_send_limit_bytes,
 )
@@ -176,6 +173,21 @@ async def handle_music_mode(message: Message, lang: str, db_user: dict, bot: Bot
     await run_song(bot, message.chat.id, lang, db_user, name, query)
 
 
+def _media_hint(message: Message, media) -> str:
+    values = [
+        getattr(media, "performer", None),
+        getattr(media, "title", None),
+        Path(getattr(media, "file_name", "") or "").stem,
+        message.caption,
+    ]
+    parts: list[str] = []
+    for value in values:
+        text = " ".join(str(value or "").split())
+        if text and text.casefold() not in {"audio", "video", "voice", "media"} and text not in parts:
+            parts.append(text)
+    return " ".join(parts)
+
+
 def _incoming_media(message: Message):
     for item in (message.video, message.audio, message.voice, message.video_note):
         if item is not None:
@@ -234,29 +246,19 @@ async def handle_text_file(message: Message, lang: str, db_user: dict, bot: Bot)
     if media is None:
         await message.answer(t(lang, "download.text_prompt"))
         return
-    if getattr(media, "file_size", 0) and media.file_size > 20 * 1024 * 1024 and not config.TELEGRAM_API_URL:
-        await message.answer(t(lang, "errors.file_incoming"))
-        return
     user = message.from_user
     name = escape(((user.first_name if user else "") or "").strip()) or "—"
     ready = await _guarded(bot, message.chat.id, lang, db_user, name)
     if ready is None:
         return
     user_id, lock, status = ready
-    folder = DOWNLOADS_DIR / f"text_{uuid.uuid4().hex[:8]}"
-    folder.mkdir(parents=True, exist_ok=True)
-    suffix = Path(getattr(media, "file_name", "") or "media.bin").suffix or ".bin"
-    dest = folder / f"media{suffix}"
+    hint = _media_hint(message, media)
 
     async def produce():
-        await bot.download(media, destination=dest)
-        return await lyrics_from_file(dest)
+        return await lyrics_from_file(Path(), hint)
 
     async with lock:
-        try:
-            await _deliver_lyrics(bot, message.chat.id, lang, user_id, status, produce)
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+        await _deliver_lyrics(bot, message.chat.id, lang, user_id, status, produce)
 
 
 @router.message(DownloadStates.text, F.text, ~F.text.startswith("/"))

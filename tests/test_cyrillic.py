@@ -27,6 +27,17 @@ def test_song_name_picks_matching_lyrics():
     assert pick_written_lyrics(items, "номӣ дигар") == ""
 
 
+def test_one_word_title_is_not_guessed():
+    lyrics = "linha um dois tres quatro cinco seis"
+    items = [
+        {"artistName": "A", "trackName": "Ré", "plainLyrics": lyrics},
+        {"artistName": "B", "trackName": "Ré", "plainLyrics": "outra linha " * 4},
+    ]
+    assert pick_written_lyrics(items, "Ré") == ""
+    alone = [{"artistName": "A", "trackName": "Yesterday", "plainLyrics": lyrics}]
+    assert pick_written_lyrics(alone, "Yesterday") == lyrics
+
+
 def test_caption_lines_drop_times():
     raw = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nСалом\n00:00:02.000 --> 00:00:03.000\nСалом\nДӯст"
     assert _caption_text(raw) == "Салом\nДӯст"
