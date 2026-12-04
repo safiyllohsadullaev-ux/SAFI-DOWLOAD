@@ -37,6 +37,7 @@ def main_menu(lang: str, user_id: int | None = None) -> ReplyKeyboardMarkup:
         KeyboardButton(text=t(lang, "menu.language")),
         KeyboardButton(text=t(lang, "menu.help")),
     )
+    builder.row(KeyboardButton(text=t(lang, "menu.photo")))
     builder.row(KeyboardButton(text=t(lang, "menu.profile")))
     if user_id and is_admin(user_id):
         builder.row(KeyboardButton(text=t(lang, "menu.admin")))

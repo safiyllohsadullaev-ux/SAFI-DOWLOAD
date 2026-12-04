@@ -29,3 +29,7 @@ class DownloadStates(StatesGroup):
     video = State()
     music = State()
     text = State()
+
+
+class ImageStates(StatesGroup):
+    query = State()

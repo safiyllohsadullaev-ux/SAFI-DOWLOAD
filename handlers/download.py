@@ -64,7 +64,7 @@ def _song_query(text: str) -> str | None:
 
 
 def _is_menu(text: str) -> bool:
-    return any(text.startswith(mark) for mark in ("📥", "📊", "🌐", "ℹ️", "👤", "🛠"))
+    return any(text.startswith(mark) for mark in ("📥", "📊", "🌐", "ℹ️", "👤", "🛠", "🖼"))
 
 
 def _caption(lang: str, media_type: str, index: int, total: int, title: str = "") -> str:
