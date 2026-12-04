@@ -50,6 +50,9 @@ def download_menu(lang: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text=t(lang, "download.music_btn"), callback_data=DownloadModeCB(mode="music").pack()),
     )
     builder.row(
+        InlineKeyboardButton(text=t(lang, "download.text_btn"), callback_data=DownloadModeCB(mode="text").pack()),
+    )
+    builder.row(
         InlineKeyboardButton(text=t(lang, "download.back"), callback_data=DownloadModeCB(mode="back").pack()),
     )
     return builder.as_markup()

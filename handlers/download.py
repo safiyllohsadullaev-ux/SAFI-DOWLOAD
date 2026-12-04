@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
+import uuid
 from html import escape
+from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -13,6 +16,7 @@ from aiogram.types import CallbackQuery, FSInputFile, Message
 import config
 from callbacks import DownloadModeCB
 from config import (
+    DOWNLOADS_DIR,
     is_admin,
     telegram_send_limit_bytes,
 )
@@ -22,6 +26,7 @@ from i18n import t
 from keyboards import download_menu, main_menu
 from states import DownloadStates
 from utils.helpers import format_size
+from utils.lyrics import lyrics_from_file, lyrics_from_link, lyrics_from_query, parsed_link
 from utils.rate_limit import limiter
 from utils.validators import looks_like_url, parse_media_url
 
@@ -130,6 +135,11 @@ async def choose_download(callback: CallbackQuery, callback_data: DownloadModeCB
         if callback.message:
             await callback.message.answer(t(lang, "download.music_prompt"))
         return
+    if callback_data.mode == "text":
+        await state.set_state(DownloadStates.text)
+        if callback.message:
+            await callback.message.answer(t(lang, "download.text_prompt"))
+        return
     await state.clear()
     if callback.message:
         await callback.message.answer(
@@ -164,6 +174,120 @@ async def handle_music_mode(message: Message, lang: str, db_user: dict, bot: Bot
         await message.answer(t(lang, "download.need_song"))
         return
     await run_song(bot, message.chat.id, lang, db_user, name, query)
+
+
+def _incoming_media(message: Message):
+    for item in (message.video, message.audio, message.voice, message.video_note):
+        if item is not None:
+            return item
+    document = message.document
+    if document is not None and (document.mime_type or "").startswith(("audio/", "video/")):
+        return document
+    return None
+
+
+async def _send_lyrics(bot: Bot, chat_id: int, lang: str, body: str) -> None:
+    payload = f"{t(lang, 'download.lyrics_ready')}\n\n{body}"
+    for start in range(0, len(payload), 3800):
+        await bot.send_message(chat_id, payload[start : start + 3800], parse_mode=None)
+
+
+async def _guarded(bot: Bot, chat_id: int, lang: str, db_user: dict, name: str):
+    user_id = db_user["telegram_id"]
+    if not await db.downloads_enabled() and not is_admin(user_id):
+        await bot.send_message(chat_id, t(lang, "errors.downloads_disabled"))
+        return None
+    wait = limiter.hit(user_id)
+    if wait:
+        await bot.send_message(chat_id, t(lang, "errors.rate_limit", seconds=int(wait)))
+        return None
+    lock = user_lock(user_id)
+    if lock.locked():
+        await bot.send_message(chat_id, t(lang, "errors.busy"))
+        return None
+    status = await bot.send_message(chat_id, t(lang, "download.wait", name=name))
+    return user_id, lock, status
+
+
+async def _deliver_lyrics(bot, chat_id, lang, user_id, status, producer) -> None:
+    try:
+        body = await producer()
+        try:
+            await status.delete()
+        except TelegramBadRequest:
+            pass
+        await _send_lyrics(bot, chat_id, lang, body)
+        await db.add_log(user_id, "download_success", "lyrics")
+    except DownloadError as exc:
+        try:
+            await status.edit_text(await _mapped_error(lang, exc.code, exc.extra))
+        except TelegramBadRequest:
+            await bot.send_message(chat_id, await _mapped_error(lang, exc.code, exc.extra))
+    except Exception:
+        logger.exception("Lyrics failed")
+        await bot.send_message(chat_id, await _mapped_error(lang, "generic"))
+
+
+@router.message(DownloadStates.text, F.video | F.audio | F.voice | F.video_note | F.document)
+async def handle_text_file(message: Message, lang: str, db_user: dict, bot: Bot) -> None:
+    media = _incoming_media(message)
+    if media is None:
+        await message.answer(t(lang, "download.text_prompt"))
+        return
+    if getattr(media, "file_size", 0) and media.file_size > 20 * 1024 * 1024 and not config.TELEGRAM_API_URL:
+        await message.answer(t(lang, "errors.file_incoming"))
+        return
+    user = message.from_user
+    name = escape(((user.first_name if user else "") or "").strip()) or "—"
+    ready = await _guarded(bot, message.chat.id, lang, db_user, name)
+    if ready is None:
+        return
+    user_id, lock, status = ready
+    folder = DOWNLOADS_DIR / f"text_{uuid.uuid4().hex[:8]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = Path(getattr(media, "file_name", "") or "media.bin").suffix or ".bin"
+    dest = folder / f"media{suffix}"
+
+    async def produce():
+        await bot.download(media, destination=dest)
+        return await lyrics_from_file(dest)
+
+    async with lock:
+        try:
+            await _deliver_lyrics(bot, message.chat.id, lang, user_id, status, produce)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+@router.message(DownloadStates.text, F.text, ~F.text.startswith("/"))
+async def handle_text_mode(message: Message, lang: str, db_user: dict, bot: Bot) -> None:
+    text = (message.text or "").strip()
+    if _is_menu(text):
+        return
+    user = message.from_user
+    name = escape(((user.first_name if user else "") or "").strip()) or "—"
+    link = parsed_link(text) if looks_like_url(text) else None
+    if looks_like_url(text):
+        if link is None or link.kind in {"stories", "unsupported"}:
+            await message.answer(t(lang, "errors.invalid_link"))
+            return
+        ready = await _guarded(bot, message.chat.id, lang, db_user, name)
+        if ready is None:
+            return
+        user_id, lock, status = ready
+        async with lock:
+            await _deliver_lyrics(bot, message.chat.id, lang, user_id, status, lambda: lyrics_from_link(link))
+        return
+    query = _song_query(text)
+    if query is None:
+        await message.answer(t(lang, "download.text_prompt"))
+        return
+    ready = await _guarded(bot, message.chat.id, lang, db_user, name)
+    if ready is None:
+        return
+    user_id, lock, status = ready
+    async with lock:
+        await _deliver_lyrics(bot, message.chat.id, lang, user_id, status, lambda: lyrics_from_query(query))
 
 
 @router.message(StateFilter(None), F.text, ~F.text.startswith("/"))

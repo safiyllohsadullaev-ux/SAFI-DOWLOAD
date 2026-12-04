@@ -28,3 +28,4 @@ class SettingsStates(StatesGroup):
 class DownloadStates(StatesGroup):
     video = State()
     music = State()
+    text = State()
